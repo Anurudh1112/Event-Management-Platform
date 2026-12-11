@@ -1,3 +1,4 @@
+
 const crypto = require("crypto");
 const Event = require("../models/Event");
 const Registration = require("../models/Registration");
@@ -98,7 +99,10 @@ const registerForEvent = async (req, res) => {
         value === null ||
         (typeof value === "string" && value.trim() === "");
 
-      if (field.required && (isEmpty || (field.type === "checkbox" && value !== true))) {
+      if (
+        field.required &&
+        (isEmpty || (field.type === "checkbox" && value !== true))
+      ) {
         return res.status(400).json({
           message: `${field.label || field.name} is required.`,
         });
@@ -181,18 +185,21 @@ const registerForEvent = async (req, res) => {
 
       if (categoryRegistrationCount >= Number(selectedCategory.capacity)) {
         return res.status(400).json({
-          message: "This ticket category is sold out. Please select another category.",
+          message:
+            "This ticket category is sold out. Please select another category.",
         });
       }
     }
 
-    // Store custom answers separately from the standard participant details.
+    // Store custom answers separately from standard participant details.
     const formResponses = {};
 
     for (const field of formFields) {
       if (
         field.name &&
-        !["participantName", "participantEmail", "participantPhone"].includes(field.name)
+        !["participantName", "participantEmail", "participantPhone"].includes(
+          field.name
+        )
       ) {
         formResponses[field.name] = formData[field.name];
       }
@@ -203,6 +210,7 @@ const registerForEvent = async (req, res) => {
       .toString("hex")
       .toUpperCase()}`;
 
+    // Save registration in MongoDB.
     const registration = await Registration.create({
       event: event._id,
       organization: event.organization,
@@ -215,21 +223,30 @@ const registerForEvent = async (req, res) => {
       status: "confirmed",
     });
 
-    // Email failure should not undo a successful registration.
-    let emailSent = false;
+    // Send confirmation email asynchronously.
+    // The registration response will not wait for SMTP.
+    setImmediate(async () => {
+      try {
+        await sendRegistrationConfirmation({
+          to: participantEmail,
+          participantName,
+          event,
+          registrationId,
+          ticketCategory: selectedCategory ? selectedCategory.name : "",
+        });
 
-    try {
-      emailSent = await sendRegistrationConfirmation({
-        to: participantEmail,
-        participantName,
-        event,
-        registrationId,
-        ticketCategory: selectedCategory ? selectedCategory.name : "",
-      });
-    } catch (emailError) {
-      console.error("Registration confirmation email failed:", emailError.message);
-    }
+        console.log(
+          `Registration confirmation email sent for ${registrationId}`
+        );
+      } catch (emailError) {
+        console.error(
+          "Registration confirmation email failed:",
+          emailError.message
+        );
+      }
+    });
 
+    // Return registration success immediately.
     return res.status(201).json({
       message: "Your registration was successful.",
       registration: {
@@ -239,12 +256,14 @@ const registerForEvent = async (req, res) => {
         ticketCategory: registration.ticketCategory,
         eventTitle: event.title,
       },
-      emailSent,
+      emailSent: false,
+      emailMessage:
+        "Registration successful. Confirmation email may not be available.",
     });
   } catch (error) {
     console.error("Registration error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Failed to complete registration.",
       error: error.message,
     });
